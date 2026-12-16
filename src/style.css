@@ -283,6 +283,26 @@ input:focus, textarea:focus {
   font-size: 14px;
 }
 
+/* 附页返回首页按钮 */
+.back-home {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  background: var(--card);
+  border: 1px solid var(--border);
+  color: var(--text-sub);
+  font-size: 13px;
+  font-weight: 500;
+  padding: 8px 14px;
+  border-radius: 999px;
+  margin-bottom: 16px;
+  box-shadow: var(--shadow);
+}
+.back-home:hover {
+  color: var(--primary);
+  border-color: var(--primary);
+}
+
 /* Toast */
 .toast-stack {
   position: fixed;

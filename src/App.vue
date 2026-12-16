@@ -1,5 +1,12 @@
 <template>
   <div>
+    <!-- ===== 首页：淘宝风格多图多热区 ===== -->
+    <HomePage v-if="page === 'home'" @go-tools="page = 'tools'" />
+
+    <!-- ===== 附页：原快递工具 ===== -->
+    <template v-else>
+    <button class="back-home" @click="page = 'home'">← 返回首页</button>
+
     <div class="header">
       <h1>📦 快递回收工具</h1>
       <p>查禁拍 · 虚拟地址 · 一键操作</p>
@@ -454,11 +461,17 @@
         </div>
       </transition-group>
     </div>
+    </template>
   </div>
 </template>
 
 <script setup>
 import { computed, onMounted, reactive, ref } from 'vue'
+import HomePage from './components/HomePage.vue'
+
+// ===== 页面切换：home=淘宝风格多图多热区主页；tools=原快递工具附页 =====
+const page = ref('home')
+
 // 禁拍库：本地 ban/ 目录，由 Vite 静态打包进前端，随构建发布，不依赖外部 CDN
 import anhengData from '../ban/anheng.json'
 import errorData  from '../ban/error.json'
