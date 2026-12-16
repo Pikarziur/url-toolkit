@@ -99,7 +99,7 @@
 import { computed, onMounted, reactive, ref } from 'vue'
 
 // ===== 在这里修改进入编辑模式的密码 =====
-const ADMIN_PASSWORD = '123456'
+const ADMIN_PASSWORD = 'Szz999110'
 const STORE_KEY = 'home-hotspots-v1'
 
 const config = reactive({ title: '薯仔仔', modules: [] })
