@@ -13,13 +13,11 @@
 
       <!-- 编辑模式工具条 -->
       <div v-if="editing" class="hp-editbar">
-        <span class="hp-editbar-tip">{{
-          drawMode ? '✏️ 画热区中：拖拽划分热区，拖动已有热区可移动 / 缩放' : '🛠 编辑模式 · 点「添加热区」后在图上画，平时页面可自由滑动'
-        }}</span>
         <div class="hp-editbar-btns">
           <button class="hp-draw-btn" :class="{ on: drawMode }" @click="toggleDrawMode">
             {{ drawMode ? '✏️ 画热区中' : '＋ 添加热区' }}
           </button>
+          <button class="hp-cancel-btn" @click="cancelEdit">✕ 取消</button>
           <button @click="finishEdit">✓ 完成</button>
         </div>
       </div>
@@ -44,7 +42,9 @@
             @pointerdown.stop="onHotDown($event, mi, hi)"
             @click.stop="onHotClick(mi, hi)"
           >
-            <span v-if="editing" class="hp-hot-no">{{ hi + 1 }}</span>
+            <span v-if="editing" class="hp-hot-no" :title="h.label">{{ h.label || (hi + 1) }}</span>
+            <button v-if="editing" class="hp-hot-tool hp-hot-rename" title="改名" @pointerdown.stop @click.stop="renameHot(mi, hi)">✎</button>
+            <button v-if="editing" class="hp-hot-tool hp-hot-del" title="删除热区" @pointerdown.stop @click.stop="deleteHotAtModule(mi, hi)">×</button>
             <span v-if="editing" class="hp-hot-resize" title="拖动缩放"></span>
           </div>
           <div v-if="draft && draft.mi === mi" class="hp-hot hp-draft" :style="draftStyle"></div>
@@ -104,7 +104,7 @@
         <button class="hp-padd" @click="pickModuleImage()">＋ 添加图片模块</button>
 
         <!-- 热区管理 -->
-        <p class="hp-sec-label">热区（先点上方「添加热区」再在图上画）</p>
+        <p class="hp-sec-label">热区</p>
         <div v-if="activeModule < 0 || activeModule >= config.modules.length" class="hp-pempty">先选中一个模块</div>
         <template v-else>
           <div v-for="(h, hi) in config.modules[activeModule].hotspots" :key="h.id" class="hp-prow" :class="{ sel: activeHot === hi }" @click="selectHot(hi)">
@@ -120,7 +120,6 @@
             <input v-model="activeHotObj.label" placeholder="如：领红包" @input="save" />
             <label>跳转链接</label>
             <input v-model="activeHotObj.url" placeholder="https://... 或 taobao://..." @input="save" />
-            <p class="hp-hint">画热区模式下：拖动热区可移动，拖右下角小方块可缩放</p>
           </div>
         </template>
       </div>
@@ -150,6 +149,7 @@ const baseUrl = import.meta.env.BASE_URL
 const tip = ref('')
 let drag = null          // 画新框 / 移动热区 / 缩放热区 的拖拽状态
 let tipTimer = null
+let editSnapshot = null  // 进入编辑模式时的配置快照，用于「取消」回滚
 
 // 右侧面板状态
 const activeModule = ref(0)
@@ -210,7 +210,9 @@ function submitPwd() {
     activeModule.value = 0
     activeHot.value = -1
     drawMode.value = false
-    showTip('已进入编辑模式，点「添加热区」后在图上画')
+    // 进入编辑时存一份快照，「取消」时恢复到快照（不保存本次任何改动）
+    editSnapshot = JSON.stringify(config)
+    showTip('已进入编辑模式')
   } else {
     pwdErr.value = true
   }
@@ -219,8 +221,27 @@ function finishEdit() {
   editing.value = false
   drawMode.value = false
   draft.value = null
+  editSnapshot = null
   save()
   showTip('已保存并退出编辑模式')
+}
+function cancelEdit() {
+  if (!confirm('确定取消本次修改？本次新增/删除/改名都不会保存。')) return
+  try {
+    const snap = JSON.parse(editSnapshot)
+    config.title = snap.title || '薯仔仔'
+    config.modules = Array.isArray(snap.modules) ? snap.modules : []
+  } catch (e) {
+    console.warn('取消编辑回滚失败', e)
+  }
+  activeModule.value = 0
+  activeHot.value = -1
+  editing.value = false
+  drawMode.value = false
+  draft.value = null
+  editSnapshot = null
+  save()   // 把回滚后的状态写回，覆盖编辑期间已 save 的中间态
+  showTip('已取消本次修改，未保存')
 }
 function toggleDrawMode() {
   drawMode.value = !drawMode.value
@@ -267,8 +288,8 @@ function pickModuleImage(replaceIdx = -1) {
         mod.image = dataUrl
         mod.naturalW = w
         mod.naturalH = h
-        mod.hotspots = []
-        showTip('图片已替换，原热区已清空')
+        // 默认保留热区（坐标是百分比，换图后仍按相对位置覆盖）
+        showTip('图片已替换，热区已保留')
       } else {
         config.modules.push({
           id: 'm_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6),
@@ -408,12 +429,33 @@ function onHotClick(mi, hi) {
 // ---------- 右侧面板操作 ----------
 function selectModule(mi) { activeModule.value = mi; activeHot.value = -1 }
 function selectHot(hi) { activeHot.value = hi }
-function deleteHotAt(hi) {
+// 图上/面板通用的按模块删除热区
+function deleteHotAtModule(mi, hi) {
+  const mod = config.modules[mi]
+  if (!mod || !mod.hotspots[hi]) return
   if (!confirm('确定删除这个热区？')) return
-  config.modules[activeModule.value].hotspots.splice(hi, 1)
-  activeHot.value = -1
+  mod.hotspots.splice(hi, 1)
+  // 同步右侧面板选中状态，避免越界
+  if (activeModule.value === mi) {
+    if (activeHot.value === hi) activeHot.value = -1
+    else if (activeHot.value > hi) activeHot.value -= 1
+  }
   save()
   showTip('热区已删除')
+}
+function deleteHotAt(hi) { deleteHotAtModule(activeModule.value, hi) }
+
+// 简单自定义热区名称
+function renameHot(mi, hi) {
+  const h = config.modules[mi]?.hotspots[hi]
+  if (!h) return
+  const name = window.prompt('给这个热区起个名字（可留空）：', h.label || '')
+  if (name === null) return  // 取消
+  h.label = name.trim().slice(0, 20)
+  activeModule.value = mi
+  activeHot.value = hi
+  save()
+  showTip(h.label ? '名称已更新' : '名称已清空')
 }
 
 function onPanelDown(e) {
@@ -516,7 +558,7 @@ function onPanelUp() { panelDrag = null }
 .hp-editbar {
   display: flex;
   align-items: center;
-  justify-content: space-between;
+  justify-content: flex-end;
   background: #fff7ed;
   border: 1px solid #fed7aa;
   color: #9a3412;
@@ -526,11 +568,11 @@ function onPanelUp() { panelDrag = null }
   font-weight: 600;
   margin-bottom: 12px;
 }
-.hp-editbar-tip { flex: 1; min-width: 0; }
 .hp-editbar-btns {
   display: flex;
   gap: 8px;
   flex-shrink: 0;
+  flex-wrap: wrap;
 }
 .hp-editbar button {
   background: var(--hp-orange);
@@ -548,6 +590,11 @@ function onPanelUp() { panelDrag = null }
 .hp-editbar button.hp-draw-btn.on {
   background: var(--hp-orange);
   color: #fff;
+}
+.hp-editbar button.hp-cancel-btn {
+  background: #fff;
+  color: #6b7280;
+  border: 1px solid #d1d5db;
 }
 
 /* 图片模块 */
@@ -629,6 +676,7 @@ function onPanelUp() { panelDrag = null }
   position: absolute;
   top: -2px;
   left: -2px;
+  max-width: calc(100% - 44px);   /* 给右上角两个按钮留位置 */
   min-width: 20px;
   height: 20px;
   padding: 0 5px;
@@ -639,7 +687,33 @@ function onPanelUp() { panelDrag = null }
   line-height: 20px;
   text-align: center;
   font-weight: 600;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
   pointer-events: none;
+}
+/* 热区右上角：改名 / 删除 小按钮 */
+.hp-hot-tool {
+  position: absolute;
+  top: -2px;
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  border-radius: 6px 0 0 0;
+  color: #fff;
+  font-size: 12px;
+  line-height: 20px;
+  text-align: center;
+  font-weight: 700;
+  box-shadow: 0 1px 3px rgba(0,0,0,.25);
+}
+.hp-hot-rename {
+  right: 18px;
+  background: #2563eb;
+}
+.hp-hot-del {
+  right: -2px;
+  background: #dc2626;
 }
 .hp-hot-resize {
   position: absolute;

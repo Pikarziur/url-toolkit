@@ -44,7 +44,10 @@ html, body {
   width: 100%;
   max-width: 100%;
   overflow-x: hidden;   /* 兜底：任何元素撑爆时不让横向滚动出现 */
-  height: 100vh;
+  /* 用 min-height 而非 height：固定 100vh 会把页面锁成一屏，
+     配合 overflow-x:hidden 在手机浏览器里形成嵌套滚动容器，
+     导致超出一屏的长页面（多张图片模块）滚不动、被截断 */
+  min-height: 100vh;
   background: var(--bg);
   color: var(--text);
   font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC",
