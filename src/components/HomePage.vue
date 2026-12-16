@@ -136,6 +136,7 @@ import { computed, onMounted, reactive, ref } from 'vue'
 
 const STORE_KEY = 'home-hotspots-v1'
 const API_CONFIG = '/api/home-config'   // 主页配置接口：GET 公开读 / POST 密码写
+const API_IMAGE = '/api/home-image'     // 图片接口：GET 公开读（长缓存）/ POST 密码写
 let editPwd = ''                        // 仅存于内存，用于本次编辑保存时提交校验，不落盘
 
 const config = reactive({ title: '薯仔仔', modules: [] })
@@ -174,9 +175,68 @@ function saveLocal() {
   try { localStorage.setItem(STORE_KEY, JSON.stringify(config)) } catch (e) { /* 忽略，云端才是权威 */ }
 }
 
+// ---------- 图片外置：dataURL → 独立图片 URL ----------
+// 按图片内容算 SHA-256（取前 16 位当 id）。内容变 → id 变 → URL 变 → 旧缓存自动失效。
+async function hashDataUrl(dataUrl) {
+  const base64 = dataUrl.slice(dataUrl.indexOf(',') + 1)
+  const toId = (bytes) => {
+    const digest = new Uint8Array(bytes)
+    return Array.from(digest).map(b => b.toString(16).padStart(2, '0')).join('').slice(0, 16)
+  }
+  // 优先用 Web Crypto（https / localhost 可用）
+  try {
+    if (globalThis.crypto && crypto.subtle) {
+      const bin = atob(base64)
+      const bytes = new Uint8Array(bin.length)
+      for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i)
+      return toId(await crypto.subtle.digest('SHA-256', bytes))
+    }
+  } catch (e) { /* 落到底部兜底 */ }
+  // 兜底：非安全上下文（http 局域网）没有 crypto.subtle 时用稳定字符串 hash
+  let h1 = 0x811c9dc5, h2 = 0x01000193
+  for (let i = 0; i < base64.length; i++) {
+    const c = base64.charCodeAt(i)
+    h1 = Math.imul(h1 ^ c, 0x01000193) >>> 0
+    h2 = (Math.imul(h2 + c, 0x85ebca6b) ^ (h2 >>> 13)) >>> 0
+  }
+  return ('img' + h1.toString(16).padStart(8, '0') + h2.toString(16).padStart(8, '0')).slice(0, 24)
+}
+
+// 把一张 dataURL 图片上传到 KV，返回独立 URL
+async function uploadDataUrlImage(dataUrl) {
+  const id = await hashDataUrl(dataUrl)
+  const base64 = dataUrl.slice(dataUrl.indexOf(',') + 1)
+  const resp = await fetch(API_IMAGE, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + editPwd },
+    body: JSON.stringify({ id, data: base64 })
+  })
+  const data = await resp.json().catch(() => ({}))
+  if (!resp.ok || !data.ok) throw new Error(data.error || resp.status)
+  return '/api/home-image?id=' + id
+}
+
 // 发布到服务器（所有人打开都会看到这份）
+// 发布前先把所有 dataURL 图片传成独立 URL，让配置 JSON 从几百 KB 缩到几 KB。
 async function save() {
   saveLocal()
+  // 1) 图片外置：编辑期间新加的图、以及旧配置里遗留的 dataURL，都在这一步转成 URL
+  let uploaded = 0
+  try {
+    for (const mod of config.modules) {
+      if (typeof mod.image === 'string' && mod.image.startsWith('data:')) {
+        showTip('正在上传图片 ' + (uploaded + 1) + '/' + config.modules.length + '...')
+        mod.image = await uploadDataUrlImage(mod.image)
+        uploaded++
+      }
+    }
+  } catch (e) {
+    showTip('图片上传失败：' + (e.message || '') + '（改动已存本地，未发布）')
+    return false
+  }
+  if (uploaded) saveLocal()   // 缓存也换成 URL 版，避免本地 localStorage 被大图撑爆
+
+  // 2) 提交瘦身后的配置
   try {
     const resp = await fetch(API_CONFIG, {
       method: 'POST',
