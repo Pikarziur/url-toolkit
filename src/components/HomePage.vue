@@ -264,6 +264,7 @@ async function load() {
     if (data.ok && data.config && Array.isArray(data.config.modules)) {
       config.modules = data.config.modules
       if (data.config.title) config.title = data.config.title
+      saveLocal()   // 写回本地缓存：访客打开过就有副本，KV 超额/断网时可回退，不至于白屏
       fromServer = true
       return
     }
