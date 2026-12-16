@@ -3,7 +3,7 @@
     <div class="hp-inner">
       <!-- 顶部资料栏（对应截图顶部：去掉粉丝数与关注按钮） -->
       <div class="hp-profile">
-        <div class="hp-avatar">😺</div>
+        <div class="hp-avatar"><img :src="baseUrl + 'avatar.jpg'" alt="" /></div>
         <div class="hp-name">{{ config.title }}</div>
         <div class="hp-actions">
           <button class="hp-express" @click="$emit('go-tools')">📦 快递</button>
@@ -13,49 +13,47 @@
 
       <!-- 编辑模式工具条 -->
       <div v-if="editing" class="hp-editbar">
-        <span>🛠 编辑模式</span>
-        <button @click="finishEdit">✓ 完成</button>
+        <span class="hp-editbar-tip">{{
+          drawMode ? '✏️ 画热区中：拖拽划分热区，拖动已有热区可移动 / 缩放' : '🛠 编辑模式 · 点「添加热区」后在图上画，平时页面可自由滑动'
+        }}</span>
+        <div class="hp-editbar-btns">
+          <button class="hp-draw-btn" :class="{ on: drawMode }" @click="toggleDrawMode">
+            {{ drawMode ? '✏️ 画热区中' : '＋ 添加热区' }}
+          </button>
+          <button @click="finishEdit">✓ 完成</button>
+        </div>
       </div>
 
       <!-- 图片模块列表 -->
       <div v-for="(mod, mi) in config.modules" :key="mod.id" class="hp-module">
-        <div v-if="editing" class="hp-modbar">
-          <span class="hp-modbar-title">模块 {{ mi + 1 }} · {{ mod.hotspots.length }} 个热区</span>
-          <div class="hp-modbar-btns">
-            <button :disabled="mi === 0" title="上移" @click="move(mi, -1)">↑</button>
-            <button :disabled="mi === config.modules.length - 1" title="下移" @click="move(mi, 1)">↓</button>
-            <button @click="replaceImage(mi)">换图</button>
-            <button class="danger" @click="removeModule(mi)">删除</button>
-          </div>
-        </div>
-
         <div
           class="hp-canvas"
-          :class="{ editing }"
-          @pointerdown="onDown($event, mi)"
-          @pointermove="onMove"
-          @pointerup="onUp"
-          @pointercancel="onUp"
+          :class="{ editing, 'draw-mode': drawMode }"
+          @pointerdown="onCanvasDown($event, mi)"
+          @pointermove="onCanvasMove"
+          @pointerup="onCanvasUp"
+          @pointercancel="onCanvasUp"
         >
           <img :src="mod.image" class="hp-img" draggable="false" alt="" />
           <div
             v-for="(h, hi) in mod.hotspots"
             :key="h.id"
             class="hp-hot"
-            :class="{ editing }"
+            :class="{ editing, active: editing && activeModule === mi && activeHot === hi }"
             :style="hotStyle(h)"
+            @pointerdown.stop="onHotDown($event, mi, hi)"
             @click.stop="onHotClick(mi, hi)"
           >
             <span v-if="editing" class="hp-hot-no">{{ hi + 1 }}</span>
+            <span v-if="editing" class="hp-hot-resize" title="拖动缩放"></span>
           </div>
           <div v-if="draft && draft.mi === mi" class="hp-hot hp-draft" :style="draftStyle"></div>
         </div>
       </div>
 
-      <!-- 新增模块 / 空状态 -->
-      <button v-if="editing" class="hp-add" @click="pickModuleImage()">＋ 添加图片模块</button>
+      <!-- 空状态（新增模块按钮已移入右侧面板） -->
       <div v-if="!config.modules.length" class="hp-empty">
-        还没有图片模块。<br />点右上角 ⚙️ 输入密码进入编辑模式即可添加。
+        还没有图片模块。<br />点右上角 ⚙️ 输入密码进入编辑模式，用右侧面板添加。
       </div>
     </div>
 
@@ -73,19 +71,58 @@
       </div>
     </div>
 
-    <!-- 热区编辑弹窗（新增 / 修改 / 删除） -->
-    <div v-if="hotEditor" class="hp-mask" @click.self="closeHotEditor">
-      <div class="hp-dialog">
-        <h3>{{ hotEditor.isNew ? '新增热区' : '编辑热区' }}</h3>
-        <label>名称（可选）</label>
-        <input v-model="hotEditor.label" placeholder="如：领红包" />
-        <label>跳转链接</label>
-        <input v-model="hotEditor.url" placeholder="https://... 或 taobao://..." />
-        <div class="hp-dialog-btns">
-          <button v-if="!hotEditor.isNew" class="danger" @click="deleteHot">删除热区</button>
-          <button @click="closeHotEditor">取消</button>
-          <button class="primary" @click="saveHot">保存</button>
+    <!-- 编辑模式：右侧可拖动工具面板 -->
+    <div
+      v-if="editing"
+      class="hp-panel"
+      :style="{ left: panelX + 'px', top: panelY + 'px' }"
+      @pointerdown="onPanelDown"
+      @pointermove="onPanelMove"
+      @pointerup="onPanelUp"
+      @pointercancel="onPanelUp"
+    >
+      <!-- 拖动条 -->
+      <div class="hp-panel-bar">
+        <span class="hp-grip">⋮⋮</span>
+        <span class="hp-panel-title">编辑工具</span>
+        <button class="hp-panel-close" title="收起" @click.stop="panelFold = !panelFold">{{ panelFold ? '▸' : '▾' }}</button>
+      </div>
+
+      <div v-if="!panelFold" class="hp-panel-body">
+        <!-- 模块管理 -->
+        <p class="hp-sec-label">图片模块</p>
+        <div v-for="(mod, mi) in config.modules" :key="mod.id" class="hp-prow" :class="{ sel: activeModule === mi }" @click="selectModule(mi)">
+          <span class="hp-pidx">{{ mi + 1 }}</span>
+          <span class="hp-pname">模块{{ mi + 1 }} · {{ mod.hotspots.length }}热区</span>
+          <span class="hp-pbtns">
+            <button :disabled="mi === 0" title="上移" @click.stop="move(mi, -1)">↑</button>
+            <button :disabled="mi === config.modules.length - 1" title="下移" @click.stop="move(mi, 1)">↓</button>
+            <button title="换图" @click.stop="replaceImage(mi)">换</button>
+            <button class="danger" title="删除模块" @click.stop="removeModule(mi)">×</button>
+          </span>
         </div>
+        <button class="hp-padd" @click="pickModuleImage()">＋ 添加图片模块</button>
+
+        <!-- 热区管理 -->
+        <p class="hp-sec-label">热区（先点上方「添加热区」再在图上画）</p>
+        <div v-if="activeModule < 0 || activeModule >= config.modules.length" class="hp-pempty">先选中一个模块</div>
+        <template v-else>
+          <div v-for="(h, hi) in config.modules[activeModule].hotspots" :key="h.id" class="hp-prow" :class="{ sel: activeHot === hi }" @click="selectHot(hi)">
+            <span class="hp-pidx">{{ hi + 1 }}</span>
+            <span class="hp-pname">{{ h.label || '热区' + (hi + 1) }}</span>
+            <button class="hp-pdel" title="删除热区" @click.stop="deleteHotAt(hi)">×</button>
+          </div>
+          <div v-if="!config.modules[activeModule].hotspots.length" class="hp-pempty">该模块还没有热区</div>
+
+          <!-- 选中热区：编辑链接 -->
+          <div v-if="activeHotObj" class="hp-hedit">
+            <label>名称</label>
+            <input v-model="activeHotObj.label" placeholder="如：领红包" @input="save" />
+            <label>跳转链接</label>
+            <input v-model="activeHotObj.url" placeholder="https://... 或 taobao://..." @input="save" />
+            <p class="hp-hint">画热区模式下：拖动热区可移动，拖右下角小方块可缩放</p>
+          </div>
+        </template>
       </div>
     </div>
 
@@ -108,10 +145,23 @@ const pwdVisible = ref(false)
 const pwdInput = ref('')
 const pwdErr = ref(false)
 const draft = ref(null)
-const hotEditor = ref(null)
+const drawMode = ref(false)   // 「添加热区」开关：开启时锁滚动、可画框；关闭时页面自由滑动
+const baseUrl = import.meta.env.BASE_URL
 const tip = ref('')
-let drag = null
+let drag = null          // 画新框 / 移动热区 / 缩放热区 的拖拽状态
 let tipTimer = null
+
+// 右侧面板状态
+const activeModule = ref(0)
+const activeHot = ref(-1)
+const activeHotObj = computed(() => {
+  const mod = config.modules[activeModule.value]
+  return mod && mod.hotspots[activeHot.value] ? mod.hotspots[activeHot.value] : null
+})
+const panelX = ref(0)
+const panelY = ref(90)
+const panelFold = ref(false)
+let panelDrag = null
 
 function showTip(msg) {
   tip.value = msg
@@ -153,16 +203,30 @@ function submitPwd() {
   if (pwdInput.value === ADMIN_PASSWORD) {
     editing.value = true
     pwdVisible.value = false
-    showTip('已进入编辑模式')
+    // 面板默认停靠右侧
+    panelX.value = Math.max(4, window.innerWidth - 316)
+    panelY.value = 90
+    panelFold.value = false
+    activeModule.value = 0
+    activeHot.value = -1
+    drawMode.value = false
+    showTip('已进入编辑模式，点「添加热区」后在图上画')
   } else {
     pwdErr.value = true
   }
 }
 function finishEdit() {
   editing.value = false
+  drawMode.value = false
   draft.value = null
   save()
   showTip('已保存并退出编辑模式')
+}
+function toggleDrawMode() {
+  drawMode.value = !drawMode.value
+  draft.value = null
+  if (drawMode.value) showTip('画热区模式：在图上拖拽即可划分热区')
+  else showTip('已退出画热区模式，页面可自由滑动')
 }
 
 // ---------- 图片：上传 / 压缩 / 模块操作 ----------
@@ -239,7 +303,7 @@ function move(mi, dir) {
   save()
 }
 
-// ---------- 热区绘制：坐标一律存百分比 ----------
+// ---------- 坐标换算：一律存百分比 ----------
 function toPct(e, el) {
   const r = el.getBoundingClientRect()
   return {
@@ -247,94 +311,125 @@ function toPct(e, el) {
     y: ((e.clientY - r.top) / r.height) * 100
   }
 }
-function onDown(e, mi) {
-  if (!editing.value) return
-  if (e.target.closest && e.target.closest('.hp-hot')) return
-  const el = e.currentTarget
-  const p = toPct(e, el)
-  drag = { mi, sx: p.x, sy: p.y, el }
-  draft.value = { mi, x: p.x, y: p.y, w: 0, h: 0 }
-  if (el.setPointerCapture) el.setPointerCapture(e.pointerId)
-}
-function onMove(e) {
-  if (!drag || !draft.value) return
-  const p = toPct(e, drag.el)
-  draft.value = {
-    mi: drag.mi,
-    x: Math.min(drag.sx, p.x),
-    y: Math.min(drag.sy, p.y),
-    w: Math.abs(p.x - drag.sx),
-    h: Math.abs(p.y - drag.sy)
-  }
-}
-function onUp() {
-  if (!drag || !draft.value) return
-  const d = draft.value
-  drag = null
-  draft.value = null
-  if (d.w < 2 || d.h < 2) return
-  openEditor(d.mi, -1, d)
-}
+function clamp(v, a, b) { return Math.max(a, Math.min(b, v)) }
 
 function hotStyle(h) {
   return { left: h.x + '%', top: h.y + '%', width: h.w + '%', height: h.h + '%' }
 }
 const draftStyle = computed(() => draft.value ? hotStyle(draft.value) : {})
 
-function onHotClick(mi, hi) {
+// ---------- 图上拖拽：画新框 / 移动热区 / 缩放热区 ----------
+function onCanvasDown(e, mi) {
+  if (!editing.value || !drawMode.value) return  // 只有「添加热区」选中时才画框，否则页面自由滑动
+  if (e.target.closest && e.target.closest('.hp-hot')) return  // 点在热区上交给热区自己处理
+  const el = e.currentTarget
+  const p = toPct(e, el)
+  drag = { kind: 'draw', mi, sx: p.x, sy: p.y, el }
+  draft.value = { mi, x: p.x, y: p.y, w: 0, h: 0 }
+  if (el.setPointerCapture) el.setPointerCapture(e.pointerId)
+}
+
+// 点在已有热区上：判断是移动还是拖右下角缩放
+function onHotDown(e, mi, hi) {
+  if (!editing.value || !drawMode.value) return  // 非画热区模式不拦截，保证页面可上下滑动
+  e.stopPropagation()
+  const isResize = !!(e.target.closest && e.target.closest('.hp-hot-resize'))
   const h = config.modules[mi].hotspots[hi]
-  if (!editing.value) {
-    if (!h.url) { showTip('这个热区还没有设置链接'); return }
-    if (/^javascript:/i.test(h.url.trim())) { showTip('出于安全考虑，不允许 javascript: 链接'); return }
-    window.open(h.url, '_blank', 'noopener')
+  const el = e.currentTarget.closest('.hp-canvas')
+  const p = toPct(e, el)
+  drag = {
+    kind: isResize ? 'resize' : 'move',
+    mi, hi, sx: p.x, sy: p.y, el,
+    orig: { x: h.x, y: h.y, w: h.w, h: h.h }
+  }
+  activeModule.value = mi
+  activeHot.value = hi
+  if (el.setPointerCapture) el.setPointerCapture(e.pointerId)
+}
+
+function onCanvasMove(e) {
+  if (!drag) return
+  const p = toPct(e, drag.el)
+  if (drag.kind === 'draw') {
+    draft.value = {
+      mi: drag.mi,
+      x: Math.min(drag.sx, p.x),
+      y: Math.min(drag.sy, p.y),
+      w: Math.abs(p.x - drag.sx),
+      h: Math.abs(p.y - drag.sy)
+    }
+  } else {
+    const h = config.modules[drag.mi].hotspots[drag.hi]
+    const dx = p.x - drag.sx
+    const dy = p.y - drag.sy
+    if (drag.kind === 'move') {
+      h.x = clamp(drag.orig.x + dx, 0, 100 - h.w)
+      h.y = clamp(drag.orig.y + dy, 0, 100 - h.h)
+    } else if (drag.kind === 'resize') {
+      h.w = clamp(drag.orig.w + dx, 3, 100 - h.x)
+      h.h = clamp(drag.orig.h + dy, 3, 100 - h.y)
+    }
+  }
+}
+
+function onCanvasUp() {
+  if (!drag) return
+  const d = drag
+  drag = null
+  if (d.kind === 'draw') {
+    const r = draft.value
+    draft.value = null
+    if (!r || r.w < 2 || r.h < 2) return
+    config.modules[d.mi].hotspots.push({
+      id: 'h_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6),
+      x: r.x, y: r.y, w: r.w, h: r.h, label: '', url: ''
+    })
+    activeModule.value = d.mi
+    activeHot.value = config.modules[d.mi].hotspots.length - 1
+    save()
+    showTip('热区已添加，在右侧填链接')
+  } else {
+    save()
+  }
+}
+
+function onHotClick(mi, hi) {
+  if (editing.value) {
+    activeModule.value = mi
+    activeHot.value = hi
     return
   }
-  openEditor(mi, hi, null)
+  const h = config.modules[mi].hotspots[hi]
+  if (!h.url) { showTip('这个热区还没有设置链接'); return }
+  if (/^javascript:/i.test(h.url.trim())) { showTip('出于安全考虑，不允许 javascript: 链接'); return }
+  window.open(h.url, '_blank', 'noopener')
 }
-function openEditor(mi, hi, rect) {
-  const h = hi >= 0 ? config.modules[mi].hotspots[hi] : null
-  hotEditor.value = {
-    mi, hi,
-    isNew: hi < 0,
-    rect: h ? null : rect,
-    label: h ? h.label : '',
-    url: h ? h.url : ''
-  }
-}
-function closeHotEditor() { hotEditor.value = null }
 
-function saveHot() {
-  const ed = hotEditor.value
-  if (!ed) return
-  const url = ed.url.trim()
-  if (!url) { showTip('请填写跳转链接'); return }
-  if (/^javascript:/i.test(url)) { showTip('不允许 javascript: 链接'); return }
-  const mod = config.modules[ed.mi]
-  if (ed.isNew) {
-    mod.hotspots.push({
-      id: 'h_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6),
-      x: ed.rect.x, y: ed.rect.y, w: ed.rect.w, h: ed.rect.h,
-      label: ed.label.trim(), url
-    })
-    showTip('热区已添加')
-  } else {
-    const h = mod.hotspots[ed.hi]
-    h.label = ed.label.trim()
-    h.url = url
-    showTip('热区已更新')
-  }
-  save()
-  hotEditor.value = null
-}
-function deleteHot() {
-  const ed = hotEditor.value
-  if (!ed || ed.isNew) return
+// ---------- 右侧面板操作 ----------
+function selectModule(mi) { activeModule.value = mi; activeHot.value = -1 }
+function selectHot(hi) { activeHot.value = hi }
+function deleteHotAt(hi) {
   if (!confirm('确定删除这个热区？')) return
-  config.modules[ed.mi].hotspots.splice(ed.hi, 1)
+  config.modules[activeModule.value].hotspots.splice(hi, 1)
+  activeHot.value = -1
   save()
-  hotEditor.value = null
   showTip('热区已删除')
 }
+
+function onPanelDown(e) {
+  if (e.target.closest && e.target.closest('button, input')) return
+  const el = e.currentTarget
+  const r = el.getBoundingClientRect()
+  panelDrag = { sx: e.clientX, sy: e.clientY, ox: r.left, oy: r.top }
+  if (el.setPointerCapture) el.setPointerCapture(e.pointerId)
+}
+function onPanelMove(e) {
+  if (!panelDrag) return
+  const w = e.currentTarget.offsetWidth
+  panelX.value = clamp(panelDrag.ox + e.clientX - panelDrag.sx, 4, window.innerWidth - w - 4)
+  panelY.value = clamp(panelDrag.oy + e.clientY - panelDrag.sy, 4, window.innerHeight - 60)
+}
+function onPanelUp() { panelDrag = null }
 </script>
 
 <style scoped>
@@ -370,11 +465,14 @@ function deleteHot() {
   height: 48px;
   border-radius: 12px;
   background: linear-gradient(135deg, #ffe9a8, #ffb648);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  font-size: 28px;
+  overflow: hidden;
   flex-shrink: 0;
+}
+.hp-avatar img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
 }
 .hp-name {
   font-size: 17px;
@@ -428,12 +526,28 @@ function deleteHot() {
   font-weight: 600;
   margin-bottom: 12px;
 }
+.hp-editbar-tip { flex: 1; min-width: 0; }
+.hp-editbar-btns {
+  display: flex;
+  gap: 8px;
+  flex-shrink: 0;
+}
 .hp-editbar button {
   background: var(--hp-orange);
   color: #fff;
   padding: 6px 14px;
   border-radius: 999px;
   font-size: 13px;
+  white-space: nowrap;
+}
+.hp-editbar button.hp-draw-btn {
+  background: #fff;
+  color: var(--hp-orange);
+  border: 1px solid var(--hp-orange);
+}
+.hp-editbar button.hp-draw-btn.on {
+  background: var(--hp-orange);
+  color: #fff;
 }
 
 /* 图片模块 */
@@ -483,8 +597,11 @@ function deleteHot() {
   position: relative;
   line-height: 0;
 }
-.hp-canvas.editing {
+/* 仅「添加热区」选中时锁住滚动；未选中时页面可自由上下滑动 */
+.hp-canvas.draw-mode {
   touch-action: none;
+  outline: 2px dashed var(--hp-orange);
+  outline-offset: -2px;
 }
 .hp-img {
   display: block;
@@ -502,6 +619,11 @@ function deleteHot() {
   background: color-mix(in srgb, var(--primary) 16%, transparent);
   border: 2px solid var(--primary);
   box-shadow: 0 0 0 1px rgba(255, 255, 255, .7) inset;
+  cursor: move;
+}
+.hp-hot.editing.active {
+  background: color-mix(in srgb, var(--hp-orange) 20%, transparent);
+  border-color: var(--hp-orange);
 }
 .hp-hot-no {
   position: absolute;
@@ -517,6 +639,19 @@ function deleteHot() {
   line-height: 20px;
   text-align: center;
   font-weight: 600;
+  pointer-events: none;
+}
+.hp-hot-resize {
+  position: absolute;
+  right: -6px;
+  bottom: -6px;
+  width: 14px;
+  height: 14px;
+  background: var(--hp-orange);
+  border: 2px solid #fff;
+  border-radius: 3px;
+  cursor: nwse-resize;
+  z-index: 2;
 }
 .hp-draft {
   background: color-mix(in srgb, var(--hp-orange) 20%, transparent);
@@ -604,6 +739,157 @@ function deleteHot() {
 .hp-err {
   color: #dc2626;
   font-size: 12px;
+  margin: 8px 0 0;
+}
+
+/* ===== 右侧可拖动编辑面板 ===== */
+.hp-panel {
+  position: fixed;
+  z-index: 9000;
+  width: 300px;
+  max-height: calc(100vh - 100px);
+  display: flex;
+  flex-direction: column;
+  background: #fff;
+  border: 1px solid var(--hp-line);
+  border-radius: 14px;
+  box-shadow: 0 12px 40px rgba(15, 23, 42, .25);
+  color: var(--hp-ink);
+  overflow: hidden;
+}
+.hp-panel-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 12px;
+  background: linear-gradient(135deg, #ff7a1a, var(--hp-orange));
+  color: #fff;
+  cursor: grab;
+  user-select: none;
+  touch-action: none;
+}
+.hp-panel-bar:active { cursor: grabbing; }
+.hp-grip {
+  font-size: 13px;
+  letter-spacing: -3px;
+  opacity: .85;
+}
+.hp-panel-title {
+  font-size: 14px;
+  font-weight: 600;
+  flex: 1;
+}
+.hp-panel-close {
+  background: rgba(255, 255, 255, .2);
+  color: #fff;
+  width: 24px;
+  height: 24px;
+  border-radius: 6px;
+  font-size: 13px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.hp-panel-body {
+  padding: 10px 12px 14px;
+  overflow-y: auto;
+}
+.hp-sec-label {
+  margin: 6px 0 8px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--hp-sub);
+}
+.hp-prow {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 7px 8px;
+  border: 1px solid var(--hp-line);
+  border-radius: 8px;
+  margin-bottom: 6px;
+  cursor: pointer;
+}
+.hp-prow.sel {
+  border-color: var(--hp-orange);
+  background: #fff7ed;
+}
+.hp-pidx {
+  flex-shrink: 0;
+  width: 20px;
+  height: 20px;
+  border-radius: 6px;
+  background: #f3f4f6;
+  color: #6b7280;
+  font-size: 11px;
+  line-height: 20px;
+  text-align: center;
+  font-weight: 600;
+}
+.hp-pname {
+  flex: 1;
+  min-width: 0;
+  font-size: 12.5px;
+  color: var(--hp-ink);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.hp-pbtns {
+  display: flex;
+  gap: 3px;
+  flex-shrink: 0;
+}
+.hp-pbtns button,
+.hp-pdel {
+  background: #f3f4f6;
+  color: #4b5563;
+  font-size: 11px;
+  padding: 3px 6px;
+  border-radius: 5px;
+}
+.hp-pbtns button:disabled { opacity: .35; cursor: not-allowed; }
+.hp-pbtns button.danger,
+.hp-pdel { color: #dc2626; background: #fef2f2; }
+.hp-pdel { padding: 3px 8px; }
+.hp-padd {
+  width: 100%;
+  background: #fff7ed;
+  border: 1px dashed #fdba74;
+  color: var(--hp-orange);
+  font-size: 13px;
+  font-weight: 600;
+  padding: 9px;
+  border-radius: 8px;
+  margin-top: 2px;
+}
+.hp-pempty {
+  font-size: 12px;
+  color: var(--hp-sub);
+  text-align: center;
+  padding: 10px 0;
+}
+.hp-hedit {
+  margin-top: 10px;
+  padding-top: 10px;
+  border-top: 1px dashed var(--hp-line);
+}
+.hp-hedit label {
+  display: block;
+  font-size: 12px;
+  color: var(--hp-sub);
+  margin: 8px 0 4px;
+}
+.hp-hedit input {
+  width: 100%;
+  box-sizing: border-box;
+  font-size: 13px;
+  padding: 8px 10px;
+}
+.hp-hint {
+  font-size: 11px;
+  color: var(--hp-sub);
+  line-height: 1.5;
   margin: 8px 0 0;
 }
 
