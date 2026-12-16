@@ -117,9 +117,9 @@
           <!-- 选中热区：编辑链接 -->
           <div v-if="activeHotObj" class="hp-hedit">
             <label>名称</label>
-            <input v-model="activeHotObj.label" placeholder="如：领红包" @input="save" />
+            <input v-model="activeHotObj.label" placeholder="如：领红包" @input="saveLocal" />
             <label>跳转链接</label>
-            <input v-model="activeHotObj.url" placeholder="https://... 或 taobao://..." @input="save" />
+            <input v-model="activeHotObj.url" placeholder="https://... 或 taobao://..." @input="saveLocal" />
           </div>
         </template>
       </div>
@@ -134,9 +134,9 @@
 <script setup>
 import { computed, onMounted, reactive, ref } from 'vue'
 
-// ===== 在这里修改进入编辑模式的密码 =====
-const ADMIN_PASSWORD = 'Szz999110'
 const STORE_KEY = 'home-hotspots-v1'
+const API_CONFIG = '/api/home-config'   // 主页配置接口：GET 公开读 / POST 密码写
+let editPwd = ''                        // 仅存于内存，用于本次编辑保存时提交校验，不落盘
 
 const config = reactive({ title: '薯仔仔', modules: [] })
 const editing = ref(false)
@@ -169,15 +169,49 @@ function showTip(msg) {
   tipTimer = setTimeout(() => { tip.value = '' }, 2200)
 }
 
-function save() {
+// 本地缓存：仅作离线/接口失败时兜底，不作为权威数据源
+function saveLocal() {
+  try { localStorage.setItem(STORE_KEY, JSON.stringify(config)) } catch (e) { /* 忽略，云端才是权威 */ }
+}
+
+// 发布到服务器（所有人打开都会看到这份）
+async function save() {
+  saveLocal()
   try {
-    localStorage.setItem(STORE_KEY, JSON.stringify(config))
+    const resp = await fetch(API_CONFIG, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + editPwd },
+      body: JSON.stringify({ config: JSON.parse(JSON.stringify(config)) })
+    })
+    const data = await resp.json()
+    if (!resp.ok || !data.ok) {
+      showTip('保存到服务器失败：' + (data.error || resp.status) + '（已存本地）')
+      return false
+    }
+    return true
   } catch (e) {
-    showTip('保存失败：本地空间不足，请减少图片或换更小的图')
+    showTip('连接服务器失败，已存本地：' + (e.message || ''))
+    return false
   }
 }
 
-function load() {
+// 读取：服务端为准；服务端未发布过（config 为 null）或不可达时回退本地缓存
+async function load() {
+  let fromServer = false
+  try {
+    const resp = await fetch(API_CONFIG, { cache: 'no-store' })
+    const data = await resp.json()
+    if (data.ok && data.config && Array.isArray(data.config.modules)) {
+      config.modules = data.config.modules
+      if (data.config.title) config.title = data.config.title
+      fromServer = true
+      return
+    }
+  } catch (e) {
+    console.warn('服务器配置读取失败，回退本地缓存', e)
+  }
+  if (fromServer) return
+  // 服务端还没发布过 → 用本地旧配置（平滑迁移：进编辑点「完成」即可发布上去）
   try {
     const raw = localStorage.getItem(STORE_KEY)
     if (!raw) return
@@ -187,7 +221,7 @@ function load() {
       if (data.title) config.title = data.title
     }
   } catch (e) {
-    console.warn('主页配置读取失败', e)
+    console.warn('本地配置读取失败', e)
   }
 }
 onMounted(load)
@@ -199,31 +233,46 @@ function onGearClick() {
   pwdErr.value = false
   pwdVisible.value = true
 }
-function submitPwd() {
-  if (pwdInput.value === ADMIN_PASSWORD) {
-    editing.value = true
-    pwdVisible.value = false
-    // 面板默认停靠右侧
-    panelX.value = Math.max(4, window.innerWidth - 316)
-    panelY.value = 90
-    panelFold.value = false
-    activeModule.value = 0
-    activeHot.value = -1
-    drawMode.value = false
-    // 进入编辑时存一份快照，「取消」时恢复到快照（不保存本次任何改动）
-    editSnapshot = JSON.stringify(config)
-    showTip('已进入编辑模式')
-  } else {
-    pwdErr.value = true
+async function submitPwd() {
+  // 密码发到服务端校验（前端代码里没有密码，别人查源码看不到）
+  let ok = false
+  try {
+    const resp = await fetch(API_CONFIG, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + pwdInput.value },
+      body: JSON.stringify({ verify: true })
+    })
+    const data = await resp.json()
+    ok = resp.ok && data.ok
+  } catch (e) {
+    showTip('连接服务器失败，请检查网络后重试')
+    return
   }
+  if (!ok) { pwdErr.value = true; return }
+
+  editPwd = pwdInput.value   // 仅内存暂存，编辑期间用
+  editing.value = true
+  pwdVisible.value = false
+  panelX.value = Math.max(4, window.innerWidth - 316)
+  panelY.value = 90
+  panelFold.value = false
+  activeModule.value = 0
+  activeHot.value = -1
+  drawMode.value = false
+  // 进入编辑时存一份快照，「取消」时恢复到这份（服务器不会被改动）
+  editSnapshot = JSON.stringify(config)
+  showTip('已进入编辑模式')
 }
-function finishEdit() {
+async function finishEdit() {
+  // 点「完成」才把本次所有改动发布到服务器，所有人下次打开即生效
+  showTip('正在发布...')
+  const ok = await save()
   editing.value = false
   drawMode.value = false
   draft.value = null
   editSnapshot = null
-  save()
-  showTip('已保存并退出编辑模式')
+  editPwd = ''
+  showTip(ok ? '已发布，所有人打开都能看到' : '已退出，但发布失败（改动仅存本地）')
 }
 function cancelEdit() {
   if (!confirm('确定取消本次修改？本次新增/删除/改名都不会保存。')) return
@@ -240,8 +289,9 @@ function cancelEdit() {
   drawMode.value = false
   draft.value = null
   editSnapshot = null
-  save()   // 把回滚后的状态写回，覆盖编辑期间已 save 的中间态
-  showTip('已取消本次修改，未保存')
+  editPwd = ''
+  saveLocal()   // 只覆盖本地缓存，服务器上的正式配置不受影响
+  showTip('已取消本次修改，未发布')
 }
 function toggleDrawMode() {
   drawMode.value = !drawMode.value
@@ -300,7 +350,7 @@ function pickModuleImage(replaceIdx = -1) {
         })
         showTip('图片模块已添加')
       }
-      save()
+      saveLocal()
     } catch (e) {
       showTip('图片读取失败，请换一张试试')
     }
@@ -312,7 +362,7 @@ function replaceImage(mi) { pickModuleImage(mi) }
 function removeModule(mi) {
   if (!confirm('确定删除这个模块及其所有热区？')) return
   config.modules.splice(mi, 1)
-  save()
+  saveLocal()
 }
 function move(mi, dir) {
   const j = mi + dir
@@ -321,7 +371,7 @@ function move(mi, dir) {
   const tmp = arr[mi]
   arr[mi] = arr[j]
   arr[j] = tmp
-  save()
+  saveLocal()
 }
 
 // ---------- 坐标换算：一律存百分比 ----------
@@ -407,10 +457,10 @@ function onCanvasUp() {
     })
     activeModule.value = d.mi
     activeHot.value = config.modules[d.mi].hotspots.length - 1
-    save()
+    saveLocal()
     showTip('热区已添加，在右侧填链接')
   } else {
-    save()
+    saveLocal()
   }
 }
 
@@ -440,7 +490,7 @@ function deleteHotAtModule(mi, hi) {
     if (activeHot.value === hi) activeHot.value = -1
     else if (activeHot.value > hi) activeHot.value -= 1
   }
-  save()
+  saveLocal()
   showTip('热区已删除')
 }
 function deleteHotAt(hi) { deleteHotAtModule(activeModule.value, hi) }
@@ -454,7 +504,7 @@ function renameHot(mi, hi) {
   h.label = name.trim().slice(0, 20)
   activeModule.value = mi
   activeHot.value = hi
-  save()
+  saveLocal()
   showTip(h.label ? '名称已更新' : '名称已清空')
 }
 
