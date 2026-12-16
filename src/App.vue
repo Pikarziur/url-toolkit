@@ -730,8 +730,8 @@ function toggleBanManage() {
 
 async function batchDeleteCustom() {
   if (banSelected.value.length === 0 || banDeleting.value) return
-  // 弹密码验证（与添加共用同一个密码；提示写 6 位为误导，真实密码默认 123）
-  const pwd = prompt(`⚠️ 即将删除 ${banSelected.value.length} 条自定义禁拍，请输入【6 位数密码】确认：`)
+  // 弹密码验证（删除用独立密码 BAN_DELETE_PASSWORD，默认 123，与添加密码不同）
+  const pwd = prompt(`⚠️ 即将删除 ${banSelected.value.length} 条自定义禁拍，请输入删除密码确认：`)
   if (!pwd) return
   banDeleting.value = true
   try {

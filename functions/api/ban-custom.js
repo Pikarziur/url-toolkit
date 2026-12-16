@@ -2,8 +2,9 @@
 // 自定义禁拍数据管理（基于 KV）
 //
 // GET    → 返回自定义禁拍列表（公开，不鉴权）
-// POST   → 添加一条（需密码，Authorization header）
-// DELETE → 删除一条（需密码，Authorization header）
+// POST   → 添加一条（需添加密码：BAN_ADD_PASSWORD，默认 123）
+// DELETE → 删除一条（需删除密码：BAN_DELETE_PASSWORD，默认 123）
+// 两套密码独立，均由 Authorization: Bearer <密码> 传入。
 
 const KV_KEY = 'list';
 const DEFAULT_PASSWORD = '123';
@@ -44,9 +45,9 @@ async function writeList(kv, list) {
   await kv.put(KV_KEY, JSON.stringify(list));
 }
 
-function verifyPassword(request, env) {
-  // 添加 / 删除统一使用同一个密码：默认 123，可用 BAN_WRITE_PASSWORD 环境变量覆盖
-  const expected = env.BAN_WRITE_PASSWORD || DEFAULT_PASSWORD;
+function verifyPassword(request, env, envName) {
+  // 添加 / 删除各自独立密码：默认 123，分别可用 BAN_ADD_PASSWORD / BAN_DELETE_PASSWORD 覆盖
+  const expected = env[envName] || DEFAULT_PASSWORD;
   const auth = request.headers.get('Authorization');
   if (!auth) return false;
   const provided = auth.startsWith('Bearer ') ? auth.slice(7).trim() : auth.trim();
@@ -80,7 +81,7 @@ export async function onRequest(context) {
     }
 
     if (request.method === 'POST') {
-      if (!verifyPassword(request, env)) return errJson('密码错误', 401);
+      if (!verifyPassword(request, env, 'BAN_ADD_PASSWORD')) return errJson('添加密码错误', 401);
       let body;
       try { body = await request.json(); } catch { return errJson('请求体需为 JSON'); }
       const text = (body.text || '').trim();
@@ -95,7 +96,7 @@ export async function onRequest(context) {
     }
 
     if (request.method === 'DELETE') {
-      if (!verifyPassword(request, env)) return errJson('密码错误', 401);
+      if (!verifyPassword(request, env, 'BAN_DELETE_PASSWORD')) return errJson('删除密码错误', 401);
       let body;
       try { body = await request.json(); } catch { return errJson('请求体需为 JSON'); }
       const text = (body.text || '').trim();
