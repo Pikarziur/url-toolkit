@@ -15,6 +15,12 @@
       <div v-if="editing" class="hp-editbar">
         <div class="hp-editbar-btns">
           <button class="hp-export-btn" @click="exportLinks">⬇ 导出链接</button>
+          <div class="hp-proto-wrap">
+            <button class="hp-proto-btn" @click="protoMenuOpen = !protoMenuOpen">🔄 协议</button>
+            <div v-if="protoMenuOpen" class="hp-proto-menu">
+              <button v-for="p in ['taobao', 'https', 'http']" :key="p" @click="switchProtocol(p)">{{ p }}://</button>
+            </div>
+          </div>
           <button class="hp-draw-btn" :class="{ on: drawMode }" @click="toggleDrawMode">
             {{ drawMode ? '✏️ 画热区中' : '＋ 添加热区' }}
           </button>
@@ -148,6 +154,7 @@ const pwdInput = ref('')
 const pwdErr = ref(false)
 const draft = ref(null)
 const drawMode = ref(false)   // 「添加热区」开关：开启时锁滚动、可画框；关闭时页面自由滑动
+const protoMenuOpen = ref(false)  // 协议切换小菜单的展开状态
 const baseUrl = import.meta.env.BASE_URL
 const tip = ref('')
 let drag = null          // 画新框 / 移动热区 / 缩放热区 的拖拽状态
@@ -319,6 +326,7 @@ async function submitPwd() {
   activeModule.value = 0
   activeHot.value = -1
   drawMode.value = false
+  protoMenuOpen.value = false
   // 进入编辑时存一份快照，「取消」时恢复到这份（服务器不会被改动）
   editSnapshot = JSON.stringify(config)
   showTip('已进入编辑模式')
@@ -358,6 +366,23 @@ function toggleDrawMode() {
   draft.value = null
   if (drawMode.value) showTip('画热区模式：在图上拖拽即可划分热区')
   else showTip('已退出画热区模式，页面可自由滑动')
+}
+
+// ---------- 一键切换所有热区链接的协议（taobao/https/http）----------
+function switchProtocol(proto) {
+  protoMenuOpen.value = false
+  const re = /^[a-zA-Z][a-zA-Z0-9+.-]*:\/\//   // 匹配任意 scheme:// 前缀
+  let changed = 0
+  config.modules.forEach(mod => {
+    (mod.hotspots || []).forEach(h => {
+      const u = (h.url || '').trim()
+      if (!u || /^javascript:/i.test(u)) return   // 空链接、危险协议跳过
+      h.url = proto + '://' + u.replace(re, '')
+      changed++
+    })
+  })
+  saveLocal()   // 只存本地草稿，点「完成」才发布
+  showTip(changed ? ('已把 ' + changed + ' 条链接切换为 ' + proto + '://') : '还没有可切换的链接')
 }
 
 // ---------- 一键导出所有热区链接为 TXT ----------
@@ -805,6 +830,35 @@ function onPanelUp() { panelDrag = null }
   background: #2563eb;
   color: #fff;
 }
+/* 协议切换按钮 + 小菜单 */
+.hp-proto-wrap { position: relative; }
+.hp-editbar button.hp-proto-btn {
+  background: #7c3aed;
+  color: #fff;
+}
+.hp-proto-menu {
+  position: absolute;
+  top: calc(100% + 6px);
+  left: 0;
+  z-index: 30;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 6px;
+  background: #fff;
+  border: 1px solid #e5e7eb;
+  border-radius: 10px;
+  box-shadow: 0 4px 16px rgba(0, 0, 0, .12);
+}
+.hp-editbar .hp-proto-menu button {
+  background: #f5f3ff;
+  color: #5b21b6;
+  border: 1px solid #ede9fe;
+  padding: 7px 16px;
+  border-radius: 8px;
+  text-align: left;
+}
+.hp-editbar .hp-proto-menu button:hover { background: #ede9fe; }
 
 /* 图片模块 */
 .hp-module {
