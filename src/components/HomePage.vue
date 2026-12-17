@@ -14,6 +14,7 @@
       <!-- 编辑模式工具条 -->
       <div v-if="editing" class="hp-editbar">
         <div class="hp-editbar-btns">
+          <button class="hp-export-btn" @click="exportLinks">⬇ 导出链接</button>
           <button class="hp-draw-btn" :class="{ on: drawMode }" @click="toggleDrawMode">
             {{ drawMode ? '✏️ 画热区中' : '＋ 添加热区' }}
           </button>
@@ -103,24 +104,22 @@
         </div>
         <button class="hp-padd" @click="pickModuleImage()">＋ 添加图片模块</button>
 
-        <!-- 热区管理 -->
+        <!-- 热区管理：名称直接在行里改，点左侧数字就地展开填链接 -->
         <p class="hp-sec-label">热区</p>
         <div v-if="activeModule < 0 || activeModule >= config.modules.length" class="hp-pempty">先选中一个模块</div>
         <template v-else>
-          <div v-for="(h, hi) in config.modules[activeModule].hotspots" :key="h.id" class="hp-prow" :class="{ sel: activeHot === hi }" @click="selectHot(hi)">
-            <span class="hp-pidx">{{ hi + 1 }}</span>
-            <span class="hp-pname">{{ h.label || '热区' + (hi + 1) }}</span>
-            <button class="hp-pdel" title="删除热区" @click.stop="deleteHotAt(hi)">×</button>
+          <div v-for="(h, hi) in config.modules[activeModule].hotspots" :key="h.id" class="hp-hotrow" :class="{ sel: activeHot === hi }">
+            <div class="hp-hotline" @click="selectHot(hi)">
+              <button class="hp-pidx hp-pidx-btn" :title="activeHot === hi ? '收起链接' : '展开填链接'" @click.stop="toggleHotExpand(hi)">{{ activeHot === hi ? '▾' : hi + 1 }}</button>
+              <input class="hp-hotname" v-model="h.label" :placeholder="'热区' + (hi + 1)" @click.stop @input="saveLocal" />
+              <button class="hp-pdel" title="删除热区" @click.stop="deleteHotAt(hi)">×</button>
+            </div>
+            <div v-if="activeHot === hi" class="hp-hotexpand">
+              <label>跳转链接</label>
+              <input v-model="h.url" placeholder="https://... 或 taobao://..." @input="saveLocal" />
+            </div>
           </div>
           <div v-if="!config.modules[activeModule].hotspots.length" class="hp-pempty">该模块还没有热区</div>
-
-          <!-- 选中热区：编辑链接 -->
-          <div v-if="activeHotObj" class="hp-hedit">
-            <label>名称</label>
-            <input v-model="activeHotObj.label" placeholder="如：领红包" @input="saveLocal" />
-            <label>跳转链接</label>
-            <input v-model="activeHotObj.url" placeholder="https://... 或 taobao://..." @input="saveLocal" />
-          </div>
         </template>
       </div>
     </div>
@@ -155,10 +154,6 @@ let editSnapshot = null  // 进入编辑模式时的配置快照，用于「取�
 // 右侧面板状态
 const activeModule = ref(0)
 const activeHot = ref(-1)
-const activeHotObj = computed(() => {
-  const mod = config.modules[activeModule.value]
-  return mod && mod.hotspots[activeHot.value] ? mod.hotspots[activeHot.value] : null
-})
 const panelX = ref(0)
 const panelY = ref(90)
 const panelFold = ref(false)
@@ -361,6 +356,52 @@ function toggleDrawMode() {
   else showTip('已退出画热区模式，页面可自由滑动')
 }
 
+// ---------- 一键导出所有热区链接为 TXT ----------
+function exportLinks() {
+  // 生成时间用于文件名，避免多次导出互相覆盖
+  const d = new Date()
+  const pad = n => String(n).padStart(2, '0')
+  const stamp = d.getFullYear() + pad(d.getMonth() + 1) + pad(d.getDate()) + '-' + pad(d.getHours()) + pad(d.getMinutes())
+
+  const lines = []
+  lines.push('薯仔仔 · 链接清单')
+  lines.push('导出时间：' + d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate()) + ' ' + pad(d.getHours()) + ':' + pad(d.getMinutes()))
+  lines.push('========================')
+
+  let count = 0
+  config.modules.forEach((mod, mi) => {
+    const hotspots = (mod.hotspots || []).filter(h => h && h.url && h.url.trim())
+    if (!hotspots.length) return
+    lines.push('')
+    lines.push('【模块 ' + (mi + 1) + '】')
+    hotspots.forEach(h => {
+      const name = (h.label || '').trim()
+      const url = h.url.trim()
+      // 有名字就「名字 → 链接」一一对应；没名字只写链接
+      lines.push(name ? (name + ' -> ' + url) : url)
+      count++
+    })
+  })
+
+  if (!count) {
+    showTip('还没有可导出的链接，请先给热区填链接')
+    return
+  }
+
+  // BOM 让 Windows 记事本正确识别 UTF-8 中文；\r\n 兼容各平台换行
+  const text = '\ufeff' + lines.join('\r\n')
+  const blob = new Blob([text], { type: 'text/plain;charset=utf-8' })
+  const url = URL.createObjectURL(blob)
+  const a = document.createElement('a')
+  a.href = url
+  a.download = '薯仔仔-链接清单-' + stamp + '.txt'
+  document.body.appendChild(a)
+  a.click()
+  document.body.removeChild(a)
+  setTimeout(() => URL.revokeObjectURL(url), 1000)
+  showTip('已导出 ' + count + ' 条链接到下载目录')
+}
+
 // ---------- 图片：上传 / 压缩 / 模块操作 ----------
 function compressImage(file, maxW = 1080, quality = 0.85) {
   return new Promise((resolve, reject) => {
@@ -540,6 +581,8 @@ function onHotClick(mi, hi) {
 // ---------- 右侧面板操作 ----------
 function selectModule(mi) { activeModule.value = mi; activeHot.value = -1 }
 function selectHot(hi) { activeHot.value = hi }
+// 点热区序号：再次点同一个则收起，实现就地展开/收起链接输入
+function toggleHotExpand(hi) { activeHot.value = activeHot.value === hi ? -1 : hi }
 // 图上/面板通用的按模块删除热区
 function deleteHotAtModule(mi, hi) {
   const mod = config.modules[mi]
@@ -706,6 +749,10 @@ function onPanelUp() { panelDrag = null }
   background: #fff;
   color: #6b7280;
   border: 1px solid #d1d5db;
+}
+.hp-editbar button.hp-export-btn {
+  background: #2563eb;
+  color: #fff;
 }
 
 /* 图片模块 */
@@ -1037,6 +1084,57 @@ function onPanelUp() { panelDrag = null }
 .hp-pbtns button.danger,
 .hp-pdel { color: #dc2626; background: #fef2f2; }
 .hp-pdel { padding: 3px 8px; }
+
+/* 热区行：名称直接改 + 点序号就地展开链接 */
+.hp-hotrow {
+  border: 1px solid var(--hp-line);
+  border-radius: 8px;
+  margin-bottom: 6px;
+  overflow: hidden;
+}
+.hp-hotrow.sel {
+  border-color: var(--hp-orange);
+  background: #fff7ed;
+}
+.hp-hotline {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 7px 8px;
+}
+.hp-pidx-btn {
+  border: none;
+  cursor: pointer;
+}
+.hp-pidx-btn:hover { background: var(--hp-orange); color: #fff; }
+.hp-hotname {
+  flex: 1;
+  min-width: 0;
+  border: 1px solid transparent;
+  background: transparent;
+  font-size: 12.5px;
+  color: var(--hp-ink);
+  padding: 4px 6px;
+  border-radius: 5px;
+}
+.hp-hotname:hover { border-color: var(--hp-line); background: #fff; }
+.hp-hotname:focus { border-color: var(--hp-orange); background: #fff; outline: none; }
+.hp-hotname::placeholder { color: #9ca3af; }
+.hp-hotexpand {
+  padding: 2px 10px 10px 34px;
+}
+.hp-hotexpand label {
+  display: block;
+  font-size: 11px;
+  color: var(--hp-sub);
+  margin-bottom: 4px;
+}
+.hp-hotexpand input {
+  width: 100%;
+  box-sizing: border-box;
+  font-size: 12.5px;
+  padding: 7px 9px;
+}
 .hp-padd {
   width: 100%;
   background: #fff7ed;
