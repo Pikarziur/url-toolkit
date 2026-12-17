@@ -27,6 +27,7 @@
       <div v-for="(mod, mi) in config.modules" :key="mod.id" class="hp-module">
         <div
           class="hp-canvas"
+          :data-mi="mi"
           :class="{ editing, 'draw-mode': drawMode }"
           @pointerdown="onCanvasDown($event, mi)"
           @pointermove="onCanvasMove"
@@ -38,6 +39,8 @@
             v-for="(h, hi) in mod.hotspots"
             :key="h.id"
             class="hp-hot"
+            :data-mi="mi"
+            :data-hi="hi"
             :class="{ editing, active: editing && activeModule === mi && activeHot === hi }"
             :style="hotStyle(h)"
             @pointerdown.stop="onHotDown($event, mi, hi)"
@@ -89,7 +92,7 @@
         <button class="hp-panel-close" title="收起" @click.stop="panelFold = !panelFold">{{ panelFold ? '▸' : '▾' }}</button>
       </div>
 
-      <div v-if="!panelFold" class="hp-panel-body">
+      <div v-if="!panelFold" ref="panelBodyRef" class="hp-panel-body">
         <!-- 模块管理 -->
         <p class="hp-sec-label">图片模块</p>
         <div v-for="(mod, mi) in config.modules" :key="mod.id" class="hp-prow" :class="{ sel: activeModule === mi }" @click="selectModule(mi)">
@@ -108,7 +111,7 @@
         <p class="hp-sec-label">热区</p>
         <div v-if="activeModule < 0 || activeModule >= config.modules.length" class="hp-pempty">先选中一个模块</div>
         <template v-else>
-          <div v-for="(h, hi) in config.modules[activeModule].hotspots" :key="h.id" class="hp-hotrow" :class="{ sel: activeHot === hi }">
+          <div v-for="(h, hi) in config.modules[activeModule].hotspots" :key="h.id" class="hp-hotrow" :data-hi="hi" :class="{ sel: activeHot === hi }">
             <div class="hp-hotline" @click="selectHot(hi)">
               <button class="hp-pidx hp-pidx-btn" :title="activeHot === hi ? '收起链接' : '展开填链接'" @click.stop="toggleHotExpand(hi)">{{ activeHot === hi ? '▾' : hi + 1 }}</button>
               <input class="hp-hotname" v-model="h.label" :placeholder="'热区' + (hi + 1)" @click.stop @input="saveLocal" />
@@ -131,7 +134,7 @@
 </template>
 
 <script setup>
-import { computed, onMounted, reactive, ref } from 'vue'
+import { computed, nextTick, onMounted, reactive, ref } from 'vue'
 
 const STORE_KEY = 'home-hotspots-v1'
 const API_CONFIG = '/api/home-config'   // 主页配置接口：GET 公开读 / POST 密码写
@@ -157,6 +160,7 @@ const activeHot = ref(-1)
 const panelX = ref(0)
 const panelY = ref(90)
 const panelFold = ref(false)
+const panelBodyRef = ref(null)
 let panelDrag = null
 
 function showTip(msg) {
@@ -560,6 +564,7 @@ function onCanvasUp() {
     activeModule.value = d.mi
     activeHot.value = config.modules[d.mi].hotspots.length - 1
     saveLocal()
+    scrollPanelHotIntoView(activeHot.value)   // 面板滚到新建的热区行
     showTip('热区已添加，在右侧填链接')
   } else {
     saveLocal()
@@ -570,6 +575,7 @@ function onHotClick(mi, hi) {
   if (editing.value) {
     activeModule.value = mi
     activeHot.value = hi
+    scrollPanelHotIntoView(hi)   // 面板滚动到对应热区行，保持视线同步
     return
   }
   const h = config.modules[mi].hotspots[hi]
@@ -580,9 +586,39 @@ function onHotClick(mi, hi) {
 
 // ---------- 右侧面板操作 ----------
 function selectModule(mi) { activeModule.value = mi; activeHot.value = -1 }
-function selectHot(hi) { activeHot.value = hi }
+
+// 点面板热区：选中并把图上对应热区滚动到视线内（双向联动）
+function selectHot(hi) {
+  activeHot.value = hi
+  scrollCanvasHotIntoView(activeModule.value, hi)
+}
 // 点热区序号：再次点同一个则收起，实现就地展开/收起链接输入
-function toggleHotExpand(hi) { activeHot.value = activeHot.value === hi ? -1 : hi }
+function toggleHotExpand(hi) {
+  activeHot.value = activeHot.value === hi ? -1 : hi
+  if (activeHot.value === hi) scrollCanvasHotIntoView(activeModule.value, hi)
+}
+
+// 把图上某个热区滚动到页面视线中央（点面板热区时调用）
+function scrollCanvasHotIntoView(mi, hi) {
+  nextTick(() => {
+    const el = document.querySelector('.hp-hot[data-mi="' + mi + '"][data-hi="' + hi + '"]')
+    if (el && el.scrollIntoView) el.scrollIntoView({ behavior: 'smooth', block: 'center' })
+  })
+}
+// 把面板里某个热区行滚动到面板可视区（点图上热区时调用）
+function scrollPanelHotIntoView(hi) {
+  nextTick(() => {
+    const body = panelBodyRef.value
+    if (!body) return
+    const row = body.querySelector('.hp-hotrow[data-hi="' + hi + '"]')
+    if (!row) return
+    const r = row.getBoundingClientRect()
+    const b = body.getBoundingClientRect()
+    if (r.top < b.top || r.bottom > b.bottom) {
+      body.scrollTo({ top: body.scrollTop + (r.top - b.top) - (b.height - r.height) / 2, behavior: 'smooth' })
+    }
+  })
+}
 // 图上/面板通用的按模块删除热区
 function deleteHotAtModule(mi, hi) {
   const mod = config.modules[mi]
