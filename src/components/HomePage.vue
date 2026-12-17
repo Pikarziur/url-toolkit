@@ -114,7 +114,7 @@
           <div v-for="(h, hi) in config.modules[activeModule].hotspots" :key="h.id" class="hp-hotrow" :data-hi="hi" :class="{ sel: activeHot === hi }">
             <div class="hp-hotline" @click="selectHot(hi)">
               <button class="hp-pidx hp-pidx-btn" :title="activeHot === hi ? '收起链接' : '展开填链接'" @click.stop="toggleHotExpand(hi)">{{ activeHot === hi ? '▾' : hi + 1 }}</button>
-              <input class="hp-hotname" v-model="h.label" :placeholder="'热区' + (hi + 1)" @click.stop @input="saveLocal" />
+              <input class="hp-hotname" v-model="h.label" :placeholder="'热区' + (hi + 1)" @click.stop="selectHot(hi)" @focus="selectHot(hi)" @input="saveLocal" />
               <button class="hp-pdel" title="删除热区" @click.stop="deleteHotAt(hi)">×</button>
             </div>
             <div v-if="activeHot === hi" class="hp-hotexpand">
