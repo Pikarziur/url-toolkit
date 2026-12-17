@@ -581,7 +581,22 @@ function onHotClick(mi, hi) {
   const h = config.modules[mi].hotspots[hi]
   if (!h.url) { showTip('这个热区还没有设置链接'); return }
   if (/^javascript:/i.test(h.url.trim())) { showTip('出于安全考虑，不允许 javascript: 链接'); return }
-  window.open(h.url, '_blank', 'noopener')
+  openExternal(h.url)
+}
+
+// iOS（含微信内置浏览器）对 window.open 拦截严格：自定义 scheme 一律走导航，http(s) 在 iOS 上改用 location.href
+function openExternal(url) {
+  const u = String(url || '').trim()
+  if (!u) return
+  // 自定义 scheme（taobao:// 等唤起 App）：window.open 在 iOS 会被静默拦截，必须用导航
+  if (!/^https?:\/\//i.test(u)) {
+    window.location.href = u
+    return
+  }
+  const isIOS = /iPad|iPhone|iPod/.test(navigator.userAgent) ||
+    (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1)
+  if (isIOS) window.location.href = u
+  else window.open(u, '_blank', 'noopener')
 }
 
 // ---------- 右侧面板操作 ----------
