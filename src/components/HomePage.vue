@@ -30,7 +30,14 @@
       </div>
 
       <!-- 图片模块列表 -->
-      <div v-for="(mod, mi) in config.modules" :key="mod.id" class="hp-module">
+      <div
+        v-for="(mod, mi) in config.modules"
+        :key="mod.id"
+        class="hp-module"
+        :data-mi="mi"
+        :class="{ 'mod-active': editing && activeModule === mi }"
+        @click="onCanvasModuleClick(mi)"
+      >
         <div
           class="hp-canvas"
           :data-mi="mi"
@@ -100,7 +107,7 @@
       <div v-if="!panelFold" ref="panelBodyRef" class="hp-panel-body">
         <!-- 模块管理 -->
         <p class="hp-sec-label">图片模块</p>
-        <div v-for="(mod, mi) in config.modules" :key="mod.id" class="hp-prow" :class="{ sel: activeModule === mi }" @click="selectModule(mi)">
+        <div v-for="(mod, mi) in config.modules" :key="mod.id" class="hp-prow" :data-mi="mi" :class="{ sel: activeModule === mi }" @click="selectModule(mi)">
           <span class="hp-pidx">{{ mi + 1 }}</span>
           <span class="hp-pname">模块{{ mi + 1 }} · {{ mod.hotspots.length }}热区</span>
           <span class="hp-pbtns">
@@ -624,7 +631,37 @@ function openExternal(url) {
 }
 
 // ---------- 右侧面板操作 ----------
-function selectModule(mi) { activeModule.value = mi; activeHot.value = -1 }
+// 点面板模块：选中并把图上对应模块滚到视线；点图上模块：把面板对应行滚到视线
+function selectModule(mi) {
+  activeModule.value = mi
+  activeHot.value = -1
+  scrollCanvasModuleIntoView(mi)
+}
+function onCanvasModuleClick(mi) {
+  if (!editing.value || drawMode.value) return  // 画热区模式下不抢，避免清掉新建热区的选中
+  activeModule.value = mi
+  activeHot.value = -1
+  scrollPanelModuleIntoView(mi)
+}
+function scrollCanvasModuleIntoView(mi) {
+  nextTick(() => {
+    const el = document.querySelector('.hp-module[data-mi="' + mi + '"]')
+    if (el && el.scrollIntoView) el.scrollIntoView({ behavior: 'smooth', block: 'center' })
+  })
+}
+function scrollPanelModuleIntoView(mi) {
+  nextTick(() => {
+    const body = panelBodyRef.value
+    if (!body) return
+    const row = body.querySelector('.hp-prow[data-mi="' + mi + '"]')
+    if (!row) return
+    const r = row.getBoundingClientRect()
+    const b = body.getBoundingClientRect()
+    if (r.top < b.top || r.bottom > b.bottom) {
+      body.scrollTo({ top: body.scrollTop + (r.top - b.top) - (b.height - r.height) / 2, behavior: 'smooth' })
+    }
+  })
+}
 
 // 点面板热区：选中并把图上对应热区滚动到视线内（双向联动）
 function selectHot(hi) {
@@ -865,6 +902,11 @@ function onPanelUp() { panelDrag = null }
   border-radius: 14px;
   overflow: hidden;
   margin-bottom: 12px;
+  transition: box-shadow .18s ease;
+}
+/* 模块聚焦：淡蓝描边，刻意弱化，避免和热区的橙色高亮混淆 */
+.hp-module.mod-active {
+  box-shadow: 0 0 0 2px #93c5fd, 0 1px 8px rgba(59, 130, 246, .12);
 }
 .hp-modbar {
   display: flex;
@@ -1151,8 +1193,8 @@ function onPanelUp() { panelDrag = null }
   cursor: pointer;
 }
 .hp-prow.sel {
-  border-color: var(--hp-orange);
-  background: #fff7ed;
+  border-color: #93c5fd;
+  background: #f5f9ff;
 }
 .hp-pidx {
   flex-shrink: 0;
