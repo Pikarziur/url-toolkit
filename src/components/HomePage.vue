@@ -49,13 +49,12 @@
             :data-hi="hi"
             :class="{ editing, active: editing && activeModule === mi && activeHot === hi }"
             :style="hotStyle(h)"
-            @pointerdown.stop="onHotDown($event, mi, hi)"
             @click.stop="onHotClick(mi, hi)"
           >
-            <span v-if="editing" class="hp-hot-no" :title="h.label">{{ h.label || (hi + 1) }}</span>
+            <span v-if="editing" class="hp-hot-no" :title="'按住拖动可移动 · ' + (h.label || '热区' + (hi + 1))" @pointerdown.stop="onHotDown($event, mi, hi)">{{ h.label || (hi + 1) }}</span>
             <button v-if="editing" class="hp-hot-tool hp-hot-rename" title="改名" @pointerdown.stop @click.stop="renameHot(mi, hi)">✎</button>
             <button v-if="editing" class="hp-hot-tool hp-hot-del" title="删除热区" @pointerdown.stop @click.stop="deleteHotAtModule(mi, hi)">×</button>
-            <span v-if="editing" class="hp-hot-resize" title="拖动缩放"></span>
+            <span v-if="editing" class="hp-hot-resize" title="拖动缩放" @pointerdown.stop="onHotDown($event, mi, hi)"></span>
           </div>
           <div v-if="draft && draft.mi === mi" class="hp-hot hp-draft" :style="draftStyle"></div>
         </div>
@@ -533,7 +532,7 @@ function onCanvasDown(e, mi) {
 
 // 点在已有热区上：判断是移动还是拖右下角缩放
 function onHotDown(e, mi, hi) {
-  if (!editing.value || !drawMode.value) return  // 非画热区模式不拦截，保证页面可上下滑动
+  if (!editing.value) return  // 编辑模式下按住名字标签/缩放角即可拖动，不再依赖 drawMode
   e.stopPropagation()
   const isResize = !!(e.target.closest && e.target.closest('.hp-hot-resize'))
   const h = config.modules[mi].hotspots[hi]
@@ -953,7 +952,10 @@ function onPanelUp() { panelDrag = null }
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
-  pointer-events: none;
+  pointer-events: auto;   /* 名字标签作为拖拽手柄，需要接收 pointer 事件 */
+  cursor: move;
+  touch-action: none;     /* 拖动时不被浏览器当作页面滚动 */
+  user-select: none;
 }
 /* 热区右上角：改名 / 删除 小按钮 */
 .hp-hot-tool {
@@ -988,6 +990,7 @@ function onPanelUp() { panelDrag = null }
   border: 2px solid #fff;
   border-radius: 3px;
   cursor: nwse-resize;
+  touch-action: none;
   z-index: 2;
 }
 .hp-draft {
