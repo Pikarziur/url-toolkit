@@ -33,15 +33,20 @@
         </div>
       </div>
 
-      <!-- 图片模块列表 -->
-      <div
-        v-for="(mod, mi) in config.modules"
-        :key="mod.id"
-        class="hp-module"
-        :data-mi="mi"
-        :class="{ 'mod-active': editing && activeModule === mi }"
-        @click="onCanvasModuleClick(mi)"
-      >
+      <!-- 模块列表 -->
+      <div v-for="(mod, mi) in config.modules" :key="mod.id" class="hp-modrow">
+        <div v-if="editing" class="hp-modtools">
+          <button class="hp-modtool hp-modtool-drag" title="按住上下拖动调整模块顺序" @pointerdown.stop="onModDragDown($event, mi)" @pointermove.stop="onModDragMove" @pointerup.stop="onModDragUp" @pointercancel.stop="onModDragUp">⋮⋮</button>
+          <button class="hp-modtool" title="上移" :disabled="mi === 0" @click.stop="move(mi, -1)">↑</button>
+          <button class="hp-modtool" title="下移" :disabled="mi === config.modules.length - 1" @click.stop="move(mi, 1)">↓</button>
+          <button class="hp-modtool hp-modtool-del" title="删除模块" @click.stop="removeModule(mi)">×</button>
+        </div>
+        <div
+          class="hp-module"
+          :data-mi="mi"
+          :class="{ 'mod-active': editing && activeModule === mi }"
+          @click="onCanvasModuleClick(mi)"
+        >
         <div
           class="hp-canvas"
           :data-mi="mi"
@@ -85,6 +90,7 @@
           </div>
           <div v-if="draft && draft.mi === mi && mod.type !== 'text'" class="hp-hot hp-draft" :style="draftStyle"></div>
         </div>
+      </div>
       </div>
 
       <!-- 空状态（新增模块按钮已移入右侧面板） -->
@@ -185,6 +191,7 @@ const protoMenuOpen = ref(false)  // 协议切换小菜单的展开状态
 const baseUrl = import.meta.env.BASE_URL
 const tip = ref('')
 let drag = null          // 画新框 / 移动热区 / 缩放热区 的拖拽状态
+let modDrag = null       // 按住模块左侧拖拽柄调整模块顺序
 let tipTimer = null
 let editSnapshot = null  // 进入编辑模式时的配置快照，用于「取消」回滚
 
@@ -557,6 +564,35 @@ function move(mi, dir) {
   arr[mi] = arr[j]
   arr[j] = tmp
   saveLocal()
+}
+
+// ---------- 按住左侧拖拽柄上下调整模块顺序 ----------
+function onModDragDown(e, mi) {
+  if (!editing.value) return
+  e.stopPropagation()
+  modDrag = { id: config.modules[mi].id }
+  if (e.currentTarget.setPointerCapture) e.currentTarget.setPointerCapture(e.pointerId)
+}
+function onModDragMove(e) {
+  if (!modDrag) return
+  e.stopPropagation()
+  const cur = config.modules.findIndex(m => m.id === modDrag.id)
+  if (cur < 0) return
+  const rows = document.querySelectorAll('.hp-modrow')
+  // 越过相邻行中线才交换一格，一次 move 最多换一格，避免来回抖动
+  if (cur > 0 && rows[cur - 1]) {
+    const r = rows[cur - 1].getBoundingClientRect()
+    if (e.clientY < r.top + r.height / 2) { move(cur, -1); return }
+  }
+  if (cur < config.modules.length - 1 && rows[cur + 1]) {
+    const r = rows[cur + 1].getBoundingClientRect()
+    if (e.clientY > r.top + r.height / 2) { move(cur, 1); return }
+  }
+}
+function onModDragUp(e) {
+  if (!modDrag) return
+  modDrag = null
+  e.stopPropagation()
 }
 
 // ---------- 坐标换算：一律存百分比 ----------
@@ -957,8 +993,57 @@ function onPanelUp() { panelDrag = null }
 }
 .hp-editbar .hp-proto-menu button:hover { background: #ede9fe; }
 
+/* 模块外左侧工具列（仅编辑模式） */
+.hp-modrow {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+}
+.hp-modtools {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  width: 30px;
+  flex-shrink: 0;
+  padding-top: 8px;
+}
+.hp-modtool {
+  width: 30px;
+  height: 30px;
+  border-radius: 8px;
+  background: #fff;
+  border: 1px solid var(--hp-line);
+  color: #4b5563;
+  font-size: 14px;
+  font-weight: 600;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, .06);
+}
+.hp-modtool:disabled {
+  opacity: .35;
+  cursor: not-allowed;
+}
+.hp-modtool-drag {
+  cursor: grab;
+  touch-action: none;
+  color: var(--hp-orange);
+  border-color: #fed7aa;
+}
+.hp-modtool-drag:active {
+  cursor: grabbing;
+  background: #fff7ed;
+}
+.hp-modtool-del {
+  color: #dc2626;
+  border-color: #fecaca;
+}
+
 /* 图片模块 */
 .hp-module {
+  flex: 1;
+  min-width: 0;
   background: #fff;
   border-radius: 14px;
   overflow: hidden;
@@ -1022,30 +1107,38 @@ function onPanelUp() { panelDrag = null }
   user-select: none;
   -webkit-user-drag: none;
 }
-/* 文字模块 */
+/* 文字模块：80% 黑 = rgb(51,51,51) = #333，字号加大两档、加粗、水平垂直居中 */
 .hp-textbox {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 120px;
   padding: 18px 16px;
   line-height: 1.6;
 }
 .hp-textcontent {
-  font-size: 15px;
-  color: var(--hp-ink, #1f2937);
+  width: 100%;
+  font-size: 20px;
+  font-weight: 700;
+  color: #333;
+  text-align: center;
   white-space: pre-wrap;
   word-break: break-word;
-  min-height: 44px;
 }
 .hp-textarea {
   display: block;
   width: 100%;
   box-sizing: border-box;
-  min-height: 72px;
+  min-height: 84px;
   padding: 8px 10px;
   border: 1px dashed var(--hp-line, #e5e7eb);
   border-radius: 8px;
   background: #fffdf9;
-  color: var(--hp-ink, #1f2937);
+  color: #333;
   font: inherit;
-  font-size: 15px;
+  font-size: 20px;
+  font-weight: 700;
+  text-align: center;
   line-height: 1.6;
   resize: vertical;
   touch-action: auto;
