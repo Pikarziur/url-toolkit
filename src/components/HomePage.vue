@@ -14,6 +14,15 @@
       <!-- 编辑模式工具条 -->
       <div v-if="editing" class="hp-editbar">
         <div class="hp-editbar-btns">
+          <button class="hp-addmod-btn" @click="addTextModule()">＋ 添加文字</button>
+          <button class="hp-addmod-btn" @click="pickModuleImage()">＋ 添加图片</button>
+          <button class="hp-draw-btn" :class="{ on: drawMode }" @click="toggleDrawMode">
+            {{ drawMode ? '✏️ 画热区中' : '＋ 添加热区' }}
+          </button>
+          <button class="hp-cancel-btn" @click="cancelEdit">✕ 取消</button>
+          <button @click="finishEdit">✓ 完成</button>
+        </div>
+        <div class="hp-editbar-btns">
           <button class="hp-export-btn" @click="exportLinks">⬇ 导出链接</button>
           <div class="hp-proto-wrap">
             <button class="hp-proto-btn" @click="protoMenuOpen = !protoMenuOpen">🔄 协议</button>
@@ -21,11 +30,6 @@
               <button v-for="p in ['taobao', 'https', 'http']" :key="p" @click="switchProtocol(p)">{{ p }}://</button>
             </div>
           </div>
-          <button class="hp-draw-btn" :class="{ on: drawMode }" @click="toggleDrawMode">
-            {{ drawMode ? '✏️ 画热区中' : '＋ 添加热区' }}
-          </button>
-          <button class="hp-cancel-btn" @click="cancelEdit">✕ 取消</button>
-          <button @click="finishEdit">✓ 完成</button>
         </div>
       </div>
 
@@ -41,29 +45,45 @@
         <div
           class="hp-canvas"
           :data-mi="mi"
-          :class="{ editing, 'draw-mode': drawMode }"
+          :class="{ editing, 'draw-mode': drawMode && mod.type !== 'text' }"
           @pointerdown="onCanvasDown($event, mi)"
           @pointermove="onCanvasMove"
           @pointerup="onCanvasUp"
           @pointercancel="onCanvasUp"
         >
-          <img :src="mod.image" class="hp-img" draggable="false" alt="" />
+          <div v-if="mod.type === 'text'" class="hp-textbox">
+            <textarea
+              v-if="editing"
+              v-model="mod.text"
+              class="hp-textarea"
+              rows="3"
+              placeholder="在这里输入文字"
+              @pointerdown.stop
+              @click.stop
+              @focus="onTextFocus(mi)"
+              @input="saveLocal"
+            ></textarea>
+            <div v-else class="hp-textcontent">{{ mod.text }}</div>
+          </div>
+          <img v-else :src="mod.image" class="hp-img" draggable="false" alt="" />
           <div
             v-for="(h, hi) in mod.hotspots"
             :key="h.id"
             class="hp-hot"
             :data-mi="mi"
             :data-hi="hi"
-            :class="{ editing, active: editing && activeModule === mi && activeHot === hi }"
+            :class="{ editing, active: editing && activeModule === mi && activeHot === hi, 'hp-hot-fixed': mod.type === 'text' }"
             :style="hotStyle(h)"
             @click.stop="onHotClick(mi, hi)"
           >
-            <span v-if="editing" class="hp-hot-no" :title="'按住拖动可移动 · ' + (h.label || '热区' + (hi + 1))" @pointerdown.stop="onHotDown($event, mi, hi)">{{ h.label || (hi + 1) }}</span>
-            <button v-if="editing" class="hp-hot-tool hp-hot-rename" title="改名" @pointerdown.stop @click.stop="renameHot(mi, hi)">✎</button>
-            <button v-if="editing" class="hp-hot-tool hp-hot-del" title="删除热区" @pointerdown.stop @click.stop="deleteHotAtModule(mi, hi)">×</button>
-            <span v-if="editing" class="hp-hot-resize" title="拖动缩放" @pointerdown.stop="onHotDown($event, mi, hi)"></span>
+            <template v-if="editing && mod.type !== 'text'">
+              <span class="hp-hot-no" :title="'按住拖动可移动 · ' + (h.label || '热区' + (hi + 1))" @pointerdown.stop="onHotDown($event, mi, hi)">{{ h.label || (hi + 1) }}</span>
+              <button class="hp-hot-tool hp-hot-rename" title="改名" @pointerdown.stop @click.stop="renameHot(mi, hi)">✎</button>
+              <button class="hp-hot-tool hp-hot-del" title="删除热区" @pointerdown.stop @click.stop="deleteHotAtModule(mi, hi)">×</button>
+              <span class="hp-hot-resize" title="拖动缩放" @pointerdown.stop="onHotDown($event, mi, hi)"></span>
+            </template>
           </div>
-          <div v-if="draft && draft.mi === mi" class="hp-hot hp-draft" :style="draftStyle"></div>
+          <div v-if="draft && draft.mi === mi && mod.type !== 'text'" class="hp-hot hp-draft" :style="draftStyle"></div>
         </div>
       </div>
 
@@ -101,6 +121,7 @@
       <div class="hp-panel-bar">
         <span class="hp-grip">⋮⋮</span>
         <span class="hp-panel-title">编辑工具</span>
+        <button class="hp-panel-save" title="保存并继续编辑" @click.stop="saveEdit">💾 保存</button>
         <button class="hp-panel-close" title="收起" @click.stop="panelFold = !panelFold">{{ panelFold ? '▸' : '▾' }}</button>
       </div>
 
@@ -109,11 +130,11 @@
         <p class="hp-sec-label">图片模块</p>
         <div v-for="(mod, mi) in config.modules" :key="mod.id" class="hp-prow" :data-mi="mi" :class="{ sel: activeModule === mi }" @click="selectModule(mi)">
           <span class="hp-pidx">{{ mi + 1 }}</span>
-          <span class="hp-pname">模块{{ mi + 1 }} · {{ mod.hotspots.length }}热区</span>
+          <span class="hp-pname">{{ mod.type === 'text' ? '[文] ' : '' }}模块{{ mi + 1 }} · {{ mod.hotspots.length }}热区</span>
           <span class="hp-pbtns">
             <button :disabled="mi === 0" title="上移" @click.stop="move(mi, -1)">↑</button>
             <button :disabled="mi === config.modules.length - 1" title="下移" @click.stop="move(mi, 1)">↓</button>
-            <button title="换图" @click.stop="replaceImage(mi)">换</button>
+            <button v-if="mod.type !== 'text'" title="换图" @click.stop="replaceImage(mi)">换</button>
             <button class="danger" title="删除模块" @click.stop="removeModule(mi)">×</button>
           </span>
         </div>
@@ -127,7 +148,7 @@
             <div class="hp-hotline" @click="selectHot(hi)">
               <button class="hp-pidx hp-pidx-btn" :title="activeHot === hi ? '收起链接' : '展开填链接'" @click.stop="toggleHotExpand(hi)">{{ activeHot === hi ? '▾' : hi + 1 }}</button>
               <input class="hp-hotname" v-model="h.label" :placeholder="'热区' + (hi + 1)" @click.stop="selectHot(hi)" @focus="selectHot(hi)" @input="saveLocal" />
-              <button class="hp-pdel" title="删除热区" @click.stop="deleteHotAt(hi)">×</button>
+              <button v-if="config.modules[activeModule].type !== 'text'" class="hp-pdel" title="删除热区" @click.stop="deleteHotAt(hi)">×</button>
             </div>
             <div v-if="activeHot === hi" class="hp-hotexpand">
               <label>跳转链接</label>
@@ -337,8 +358,19 @@ async function submitPwd() {
   editSnapshot = JSON.stringify(config)
   showTip('已进入编辑模式')
 }
+async function saveEdit() {
+  // 面板置顶「保存」：发布到服务器但保持编辑模式
+  showTip('正在保存...')
+  const ok = await save()
+  if (ok) {
+    editSnapshot = JSON.stringify(config)   // 以已保存版本作为「取消」的回滚基线
+    showTip('已保存，所有人打开都能看到')
+  } else {
+    showTip('保存失败（改动仅存本地，可再点保存重试）')
+  }
+}
 async function finishEdit() {
-  // 点「完成」才把本次所有改动发布到服务器，所有人下次打开即生效
+  // 点「完成」把本次所有改动发布到服务器，并退出编辑模式
   showTip('正在发布...')
   const ok = await save()
   editing.value = false
@@ -494,6 +526,22 @@ function pickModuleImage(replaceIdx = -1) {
   }
   input.click()
 }
+function addTextModule() {
+  config.modules.push({
+    id: 'm_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6),
+    type: 'text',
+    text: '在这里输入文字',
+    hotspots: [{
+      id: 'h_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6),
+      x: 0, y: 0, w: 100, h: 100, label: '', url: ''
+    }]
+  })
+  activeModule.value = config.modules.length - 1
+  activeHot.value = -1
+  saveLocal()
+  scrollCanvasModuleIntoView(activeModule.value)
+  showTip('文字模块已添加，点文字即可输入内容，右侧可填跳转链接')
+}
 function replaceImage(mi) { pickModuleImage(mi) }
 
 function removeModule(mi) {
@@ -529,6 +577,7 @@ const draftStyle = computed(() => draft.value ? hotStyle(draft.value) : {})
 // ---------- 图上拖拽：画新框 / 移动热区 / 缩放热区 ----------
 function onCanvasDown(e, mi) {
   if (!editing.value || !drawMode.value) return  // 只有「添加热区」选中时才画框，否则页面自由滑动
+  if (config.modules[mi].type === 'text') return  // 文字模块热区固定为整个模块，不允许画新框
   if (e.target.closest && e.target.closest('.hp-hot')) return  // 点在热区上交给热区自己处理
   const el = e.currentTarget
   const p = toPct(e, el)
@@ -539,7 +588,7 @@ function onCanvasDown(e, mi) {
 
 // 点在已有热区上：判断是移动还是拖右下角缩放
 function onHotDown(e, mi, hi) {
-  if (!editing.value) return  // 编辑模式下按住名字标签/缩放角即可拖动，不再依赖 drawMode
+  if (!editing.value || config.modules[mi].type === 'text') return  // 文字模块热区固定，不可移动/缩放
   e.stopPropagation()
   const isResize = !!(e.target.closest && e.target.closest('.hp-hot-resize'))
   const h = config.modules[mi].hotspots[hi]
@@ -638,10 +687,15 @@ function selectModule(mi) {
   scrollCanvasModuleIntoView(mi)
 }
 function onCanvasModuleClick(mi) {
-  if (!editing.value || drawMode.value) return  // 画热区模式下不抢，避免清掉新建热区的选中
+  if (!editing.value || (drawMode.value && config.modules[mi].type !== 'text')) return  // 画热区模式下不抢，避免清掉新建热区的选中
   activeModule.value = mi
-  activeHot.value = -1
+  activeHot.value = config.modules[mi].type === 'text' ? 0 : -1  // 文字模块直接展开其固定热区的链接
   scrollPanelModuleIntoView(mi)
+}
+function onTextFocus(mi) {
+  activeModule.value = mi
+  activeHot.value = 0
+  scrollPanelHotIntoView(0)
 }
 function scrollCanvasModuleIntoView(mi) {
   nextTick(() => {
@@ -823,8 +877,9 @@ function onPanelUp() { panelDrag = null }
 /* 编辑工具条 */
 .hp-editbar {
   display: flex;
-  align-items: center;
-  justify-content: flex-end;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 8px;
   background: #fff7ed;
   border: 1px solid #fed7aa;
   color: #9a3412;
@@ -839,6 +894,7 @@ function onPanelUp() { panelDrag = null }
   gap: 8px;
   flex-shrink: 0;
   flex-wrap: wrap;
+  justify-content: flex-end;
 }
 .hp-editbar button {
   background: var(--hp-orange);
@@ -847,6 +903,11 @@ function onPanelUp() { panelDrag = null }
   border-radius: 999px;
   font-size: 13px;
   white-space: nowrap;
+}
+.hp-editbar button.hp-addmod-btn {
+  background: #fff;
+  color: var(--hp-orange);
+  border: 1px solid var(--hp-orange);
 }
 .hp-editbar button.hp-draw-btn {
   background: #fff;
@@ -960,6 +1021,39 @@ function onPanelUp() { panelDrag = null }
   height: auto;
   user-select: none;
   -webkit-user-drag: none;
+}
+/* 文字模块 */
+.hp-textbox {
+  padding: 18px 16px;
+  line-height: 1.6;
+}
+.hp-textcontent {
+  font-size: 15px;
+  color: var(--hp-ink, #1f2937);
+  white-space: pre-wrap;
+  word-break: break-word;
+  min-height: 44px;
+}
+.hp-textarea {
+  display: block;
+  width: 100%;
+  box-sizing: border-box;
+  min-height: 72px;
+  padding: 8px 10px;
+  border: 1px dashed var(--hp-line, #e5e7eb);
+  border-radius: 8px;
+  background: #fffdf9;
+  color: var(--hp-ink, #1f2937);
+  font: inherit;
+  font-size: 15px;
+  line-height: 1.6;
+  resize: vertical;
+  touch-action: auto;
+}
+/* 编辑态下固定热区只作视觉提示，不吃指针，保证文字可输入 */
+.hp-hot.hp-hot-fixed.editing {
+  pointer-events: none;
+  cursor: default;
 }
 .hp-hot {
   position: absolute;
@@ -1160,6 +1254,15 @@ function onPanelUp() { panelDrag = null }
   font-size: 14px;
   font-weight: 600;
   flex: 1;
+}
+.hp-panel-save {
+  background: #fff;
+  color: var(--hp-orange);
+  font-size: 12px;
+  font-weight: 600;
+  padding: 4px 10px;
+  border-radius: 6px;
+  white-space: nowrap;
 }
 .hp-panel-close {
   background: rgba(255, 255, 255, .2);
