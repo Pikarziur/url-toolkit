@@ -286,24 +286,27 @@ input:focus, textarea:focus {
   font-size: 14px;
 }
 
-/* 附页返回首页按钮 */
+/* 附页返回首页：左下角悬浮按钮 */
 .back-home {
+  position: fixed;
+  left: 16px;
+  bottom: calc(16px + env(safe-area-inset-bottom, 0px));
+  z-index: 60;
   display: inline-flex;
   align-items: center;
   gap: 6px;
   background: var(--card);
   border: 1px solid var(--border);
-  color: var(--text-sub);
+  color: var(--primary);
   font-size: 13px;
-  font-weight: 500;
-  padding: 8px 14px;
+  font-weight: 600;
+  padding: 10px 16px;
   border-radius: 999px;
-  margin-bottom: 16px;
-  box-shadow: var(--shadow);
+  box-shadow: 0 4px 16px rgba(0, 0, 0, .14);
 }
 .back-home:hover {
-  color: var(--primary);
   border-color: var(--primary);
+  background: #fff7ed;
 }
 
 /* Toast */
